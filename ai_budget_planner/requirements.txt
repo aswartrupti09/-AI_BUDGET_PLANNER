@@ -6,7 +6,6 @@ joblib
 langgraph
 pillow
 rapidocr-onnxruntime   # reads payment screenshots; light enough for small servers (EasyOCR needs ~1 GB RAM)
-anthropic      # optional: LLM advisor + vision fallback (set ANTHROPIC_API_KEY)
 pypdf          # reading PDF statements
 fastapi        # backend API for the HTML/CSS/JS frontend
 uvicorn        # runs the backend

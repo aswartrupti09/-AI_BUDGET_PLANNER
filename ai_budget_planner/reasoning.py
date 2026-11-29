@@ -1,7 +1,9 @@
 """Reasoning for a changed budget: what happened, how each TYPE of category is treated (rent is fixed, food is a necessity,
 shopping is optional), what was changed and why, what else was tried, checks and advice. Every number comes from the real
 computation. explain() turns it into a short AI-written (or built-in) summary."""
-import os, re
+import os, re, json
+import urllib.request
+import urllib.error
 from functools import lru_cache
 import core
 
@@ -61,17 +63,87 @@ PROMPT = ("You are a friendly budgeting coach. Explain this budget change to the
           "Use ONLY the facts below. Do not calculate, estimate or add any number that is not written in the facts.\n\nFacts:\n")
 @lru_cache(maxsize=64)
 def _ask(facts):
+    key = os.getenv("GEMINI_API_KEY")
+    if not key:
+        return ""
+
+    prompt = PROMPT + facts
+
+    payload = {
+        "contents": [{
+            "parts": [
+                {"text": prompt}
+            ]
+        }],
+        "generationConfig": {
+            "temperature": 0
+        }
+    }
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        "models/gemini-3.5-flash-lite:generateContent"
+    )
+
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": key
+        },
+        method="POST"
+    )
+
     try:
-        import anthropic
-        text = anthropic.Anthropic().messages.create(model=os.getenv("CLAUDE_MODEL", "claude-sonnet-4-6"), max_tokens=400, messages=[{"role": "user", "content": PROMPT + facts}]).content[0].text.strip()
-    except Exception: return ""
-    nums = lambda s: {n.replace(",", "") for n in re.findall(r"\d[\d,]*\d", s)}
-    return text if nums(text) <= nums(facts) else ""      # reject any answer that invents a number
+        with urllib.request.urlopen(request, timeout=45) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+
+    except Exception:
+        return ""
+
+    # Reject AI responses that introduce numbers not present in the facts.
+    nums = lambda s: {
+        n.replace(",", "")
+        for n in re.findall(r"\d[\d,]*\d", s)
+    }
+
+    return text if nums(text) <= nums(facts) else ""
 
 def explain(r):
-    """Plain-language explanation of a changed budget. Written by Claude when ANTHROPIC_API_KEY is set (numbers are verified against
-    the computed facts, otherwise it is discarded); else a built-in summary of the same facts. -> dict(text, source)."""
-    pts = lambda *titles: [p for t, ps in r["steps"] if t in titles for p in ps]
-    facts = "\n".join("- " + p for p in pts("What happened", "How each type of category is treated", "What I changed", "Why the goal could not be met", "Why the budget could not be kept") + [r["recommendation"]])
-    if os.getenv("ANTHROPIC_API_KEY") and (text := _ask(facts)): return dict(text=text, source="Claude")
-    return dict(text="\n".join("- " + p for p in pts("What I changed", "Why the goal could not be met", "Why the budget could not be kept") + [r["recommendation"]]), source="built-in")
+    """Plain-language explanation of a changed budget.
+    Written by Gemini when GEMINI_API_KEY is set.
+    Otherwise, uses a built-in summary.
+    """
+
+    pts = lambda *titles: [
+        p for t, ps in r["steps"] if t in titles for p in ps
+    ]
+
+    facts = "\n".join(
+        "- " + p
+        for p in pts(
+            "What happened",
+            "How each type of category is treated",
+            "What I changed",
+            "Why the goal could not be met",
+            "Why the budget could not be kept"
+        ) + [r["recommendation"]]
+    )
+
+    if os.getenv("GEMINI_API_KEY") and (text := _ask(facts)):
+        return dict(text=text, source="Gemini")
+
+    return dict(
+        text="\n".join(
+            "- " + p
+            for p in pts(
+                "What I changed",
+                "Why the goal could not be met",
+                "Why the budget could not be kept"
+            ) + [r["recommendation"]]
+        ),
+        source="built-in"
+    )
