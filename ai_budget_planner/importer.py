@@ -56,7 +56,15 @@ def parse_lines(text):
         if amt is None and money_out:   # rupee sign lost in the PDF text: take a small standalone number, ignoring times and long IDs
             n = re.findall(r"(?<![\d:.])(\d{1,6})(?![\d:.]|\s*[APap][Mm])", re.sub(r"\b\d{7,}\b", " ", DATE_RE.sub(" ", t)))
             amt = float(n[0]) if n else None
-        if amt and (money_out or d or r or incoming): rows.append({"date": b["date"], "description": _merchant(t, incoming), "amount": amt, "kind": "income" if incoming else "expense"})
+        
+        if amt is not None and (money_out or incoming):
+            rows.append({
+                "date": b["date"],
+                "description": _merchant(t, incoming),
+                "amount": amt,
+                "kind": "income" if incoming else "expense"
+        })
+
     return pd.DataFrame(rows, columns=["date", "description", "amount", "kind"])
 
 def read_pdf_text(file):
