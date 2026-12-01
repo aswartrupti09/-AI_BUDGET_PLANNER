@@ -5,17 +5,19 @@ import pandas as pd
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s*[A-Za-z]{3,9}\.?,?\s*\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})")
 AMT_RE = re.compile(r"(?<![\d/])(\d{1,3}(?:,\d{2,3})*\.\d{2}|\d+\.\d{2})(?![\d/])")          # 250.00 / 1,299.50
 RUPEE_RE = re.compile(r"(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)", re.I)                          # ₹250 / Rs. 70
+
 OUT = re.compile(
     r"\b(?:paid\s*to|payment\s*to|sent\s*to|sent|paid\s*at|"
-    r"debited|debit|paid\s*by|dr)\b?",
+    r"debited|debit|paid\s*by|dr)\b",
     re.I
 )
 
 SKIP = re.compile(
     r"\b(?:received\s*from|received|cr|credit|credited|"
-    r"salary|refund|cashback|interest|reversal)\b?",
+    r"salary|refund|cashback|interest|reversal)\b",
     re.I
 )
+
 
 def _iso(s):
     s = re.sub(r"(?<=\d)(?=[A-Za-z])", " ", str(s)); s = re.sub(r"(?<=[A-Za-z]),(?=\d)", ", ", s)   # '05Sep,2026' -> '05 Sep, 2026'
