@@ -6,17 +6,10 @@ DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\
 AMT_RE = re.compile(r"(?<![\d/])(\d{1,3}(?:,\d{2,3})*\.\d{2}|\d+\.\d{2})(?![\d/])")          # 250.00 / 1,299.50
 RUPEE_RE = re.compile(r"(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)", re.I)                          # ₹250 / Rs. 70
 
-OUT = re.compile(
-    r"\b(?:paid\s*to|payment\s*to|sent\s*to|sent|paid\s*at|"
-    r"debited|debit|paid\s*by|dr)\b",
-    re.I
-)
 
-SKIP = re.compile(
-    r"\b(?:received\s*from|received|cr|credit|credited|"
-    r"salary|refund|cashback|interest|reversal)\b",
-    re.I
-)
+PAID_TO_RE = re.compile(r"paid\s*to", re.I)
+RECEIVED_FROM_RE = re.compile(r"received\s*from", re.I)
+
 
 
 def _iso(s):
@@ -36,36 +29,73 @@ def _merchant(block, incoming=False):
     d = re.sub(r"\s+", " ", re.sub(r"\b\d{6,}\b", " ", RUPEE_RE.sub(" ", AMT_RE.sub(" ", DATE_RE.sub(" ", block))))).strip(" -/|")
     return d[:60] if len(d) >= 2 else "expense"
 
+
 def parse_lines(text):
-    """Statement text -> expense rows. Each dated line starts a block (wrapped lines like 'UPI Transaction ID' belong to it).
-    Handles bank rows (debit amount first) and GPay/PhonePe style blocks ('Paid to X  ₹250'). Money received is skipped."""
+    """Parse statement text and identify income/expenses from transaction direction."""
+
     blocks, cur = [], None
+
     for line in text.splitlines():
         line = line.strip()
-        if not line: continue
+        if not line:
+            continue
+
         m = DATE_RE.search(line)
-        if m and _iso(m.group(1)): cur = {"date": _iso(m.group(1)), "text": line}; blocks.append(cur)
-        elif cur is not None: cur["text"] += "\n" + line
+
+        if m and _iso(m.group(1)):
+            cur = {"date": _iso(m.group(1)), "text": line}
+            blocks.append(cur)
+        elif cur is not None:
+            cur["text"] += "\n" + line
+
     rows = []
+
     for b in blocks:
-        t = b["text"]; money_out = bool(OUT.search(t))
-        if re.search(r"period|statement|date\s*&\s*time|transaction details", t.split("\n")[0], re.I): continue   # page header, not a payment
-        incoming = bool(SKIP.search(t)) and not money_out
-        r = RUPEE_RE.search(t); d = AMT_RE.search(DATE_RE.sub(" ", t))
+        t = b["text"]
+
+        # Detect transaction direction explicitly
+        paid_to = bool(PAID_TO_RE.search(t))
+        received_from = bool(RECEIVED_FROM_RE.search(t))
+
+        # Ignore transactions whose direction cannot be identified
+        if paid_to == received_from:
+            continue
+
+        kind = "expense" if paid_to else "income"
+
+        if re.search(
+            r"period|statement|date\s*&\s*time|transaction details",
+            t.split("\n")[0],
+            re.I
+        ):
+            continue
+
+        r = RUPEE_RE.search(t)
+        d = AMT_RE.search(DATE_RE.sub(" ", t))
+
         amt = float((r or d).group(1).replace(",", "")) if (r or d) else None
-        if amt is None and money_out:   # rupee sign lost in the PDF text: take a small standalone number, ignoring times and long IDs
-            n = re.findall(r"(?<![\d:.])(\d{1,6})(?![\d:.]|\s*[APap][Mm])", re.sub(r"\b\d{7,}\b", " ", DATE_RE.sub(" ", t)))
+
+        # Fallback when the PDF loses the currency symbol
+        if amt is None:
+            n = re.findall(
+                r"(?<![\d:.])(\d{1,6})(?![\d:.]|\s*[APap][Mm])",
+                re.sub(r"\b\d{7,}\b", " ", DATE_RE.sub(" ", t))
+            )
             amt = float(n[0]) if n else None
-        
-        if amt is not None and (money_out or incoming):
+
+        if amt is not None and amt > 0:
             rows.append({
                 "date": b["date"],
-                "description": _merchant(t, incoming),
+                "description": _merchant(t, incoming=(kind == "income")),
                 "amount": amt,
-                "kind": "income" if incoming else "expense"
-        })
+                "kind": kind
+            })
 
-    return pd.DataFrame(rows, columns=["date", "description", "amount", "kind"])
+    return pd.DataFrame(
+        rows,
+        columns=["date", "description", "amount", "kind"]
+    )
+
 
 def read_pdf_text(file):
     try: from pypdf import PdfReader
