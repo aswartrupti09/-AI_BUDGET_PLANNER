@@ -104,16 +104,65 @@ def monthly_history(uid, before=None, clean=True):
     if clean: m, ref = anomaly_mask(d); d.loc[m, "amount"] = ref[m]
     d["ym"] = d.date.str[:7]
     return (d[d.ym < before] if before else d).groupby(["ym", "category"], as_index=False).amount.sum()
+
 def month_summary(uid):
-    """One row per month: planned income, money received, spent, saved (= income + received - spent), goal met?"""
-    d = txns(uid, None); d["kind"] = d.kind.fillna("expense")
-    t = d.assign(ym=d.date.str[:7]).groupby(["ym", "kind"]).amount.sum().unstack(fill_value=0) if len(d) else pd.DataFrame()
-    pl = {r[0]: r[1:] for r in q("SELECT ym,income,goal FROM month_plan WHERE user_id=?", uid)}; rows = []
-    for ym in sorted(set(t.index) | set(pl)):
-        inc, goal = pl.get(ym, (None, None)); s, got = (t.loc[ym].get("expense", 0), t.loc[ym].get("income", 0)) if ym in t.index else (0, 0)
+    """Show monthly history using genuine user transactions, excluding demo data."""
+    d = txns(uid, None)
+
+    if d.empty:
+        return pd.DataFrame(columns=[
+            "Month", "Income", "Received", "Spent",
+            "Saved", "Goal", "Goal met"
+        ])
+
+    # Exclude synthetic/demo transactions without deleting them.
+    d = d[d["source"].fillna("") != "demo"].copy()
+
+    if d.empty:
+        return pd.DataFrame(columns=[
+            "Month", "Income", "Received", "Spent",
+            "Saved", "Goal", "Goal met"
+        ])
+
+    d["kind"] = d.kind.fillna("expense")
+    d["ym"] = d.date.str[:7]
+
+    t = (
+        d.groupby(["ym", "kind"])
+        .amount.sum()
+        .unstack(fill_value=0)
+    )
+
+    pl = {
+        r[0]: r[1:]
+        for r in q(
+            "SELECT ym,income,goal FROM month_plan WHERE user_id=?",
+            uid
+        )
+    }
+
+    rows = []
+
+    # Only show months containing genuine transactions.
+    for ym in sorted(t.index):
+        inc, goal = pl.get(ym, (None, None))
+        s = t.loc[ym].get("expense", 0)
+        got = t.loc[ym].get("income", 0)
+
         saved = None if inc is None else round(inc + got - s)
-        rows.append({"Month": ym, "Income": inc, "Received": round(got), "Spent": round(s), "Saved": saved, "Goal": goal, "Goal met": None if saved is None else saved >= goal})
+
+        rows.append({
+            "Month": ym,
+            "Income": inc,
+            "Received": round(got),
+            "Spent": round(s),
+            "Saved": saved,
+            "Goal": goal,
+            "Goal met": None if saved is None else saved >= goal
+        })
+
     return pd.DataFrame(rows)
+
 
 # ---------------- typed input ----------------
 INCOME_WORDS = re.compile(r"\b(received|receive|got|credited|salary|income|earned|refund|pocket money|allowance)\b", re.I)
