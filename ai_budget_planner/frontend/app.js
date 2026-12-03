@@ -73,10 +73,22 @@ $('#logout').onclick = async () => { try { await api('/logout', {method: 'POST'}
 // ---------- startup, months, sidebar plan ----------
 async function init() { S.ym = curYm; await loadSummary(); buildMonths(); $('#txtDate').value = defaultDate(); await refresh(); }
 async function loadSummary() { S.summary = await api('/summary'); }
+
 function buildMonths() {
-  const ms = [...new Set([...Array.from({length: 13}, (_, i) => ymAdd(curYm, i - 11)), ...S.summary.map(x => x.Month)])].sort();
-  $('#monthSel').innerHTML = ms.map(m => `<option value="${m}" ${m === S.ym ? 'selected' : ''}>${label(m)}</option>`).join('');
+  const ms = [...new Set([
+    curYm,
+    ...S.summary
+      .filter(x => Number(x.Income || 0) > 0 || Number(x.Received || 0) > 0 || Number(x.Spent || 0) > 0)
+      .map(x => x.Month)
+  ])].sort();
+
+  if (!ms.includes(S.ym)) S.ym = curYm;
+
+  $('#monthSel').innerHTML = ms
+    .map(m => `<option value="${m}" ${m === S.ym ? 'selected' : ''}>${label(m)}</option>`)
+    .join('');
 }
+
 $('#monthSel').onchange = () => { S.ym = $('#monthSel').value; $('#txtDate').value = defaultDate(); $('#result').innerHTML = ''; refresh(); };
 async function refresh() { $('#title').textContent = label(S.ym); await Promise.all([loadPlanForm(), loadMonth()]); if (!$('#tab-hist').hidden) loadHist(); }
 async function loadPlanForm() {
